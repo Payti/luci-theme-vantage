@@ -2176,6 +2176,46 @@ test('a network\'s VLAN interfaces: their station lists every poll and nothing e
 	}
 });
 
+/* hardware offload (e.g. mt76 WED) can bypass netdev counters while station counters still advance */
+test('an AP interface whose netdev rate trails its stations: radio rates take the larger per direction while network rates keep interface counters', async () => {
+	const ifc = ifname => ({ ifname, section: ifname, config: { mode: 'ap', ssid: 'S-' + ifname } });
+	const saved = { L: global.L, window: global.window, now: Date.now };
+	let t = 1.8e12, step = 0;
+	Date.now = () => t;
+	global.L = { env: {}, require: () => new Promise(() => {}), resolveDefault: (p, d) => Promise.resolve(p).then(v => v == null ? d : v, () => d) };
+	global.window = { sessionStorage: { getItem: () => null, setItem() {} }, localStorage: { getItem: () => null, setItem() {} } };
+	const sta = (mac, rx, tx) => ({ mac, signal: -50, rx: { bytes: rx, rate: 866700 }, tx: { bytes: tx, rate: 866700 } });
+	const calls = {
+		'luci.vantage wireless': () => Promise.resolve({ radio1: { up: true, config: { band: '5g' }, interfaces: [ ifc('phy1-ap0'), ifc('phy1-ap1') ] } }),
+		'network.device status': () => Promise.resolve({
+			'phy1-ap0': { statistics: { rx_bytes: step * 1000, tx_bytes: 0 } },
+			'phy1-ap1': { statistics: { rx_bytes: step * 12500, tx_bytes: step * 2500 } }
+		}),
+		'system info': () => Promise.resolve({ localtime: t / 1000 }),
+		'iwinfo assoclist': device => Promise.resolve({
+			'phy1-ap0': [ sta('00:00:5E:00:53:11', step * 10000, step * 50000), sta('00:00:5E:00:53:12', step * 5000, step * 30000) ],
+			'phy1-ap1': [ sta('00:00:5E:00:53:13', step * 2500, step * 5000) ]
+		}[device] || []),
+		'iwinfo info': () => Promise.resolve({ channel: 36, bssid: '00:00:5E:00:53:A0' })
+	};
+	for (const ifn of [ 'phy1-ap0', 'phy1-ap1' ]) for (const m of [ 'get_clients', 'get_status' ])
+		calls['hostapd.' + ifn + ' ' + m] = () => Promise.resolve(m === 'get_status' ? { bssid: '00:00:5e:00:53:a0', ssid: 'S', channel: 36, freq: 5180 } : { clients: {} });
+	Object.assign(REPLIES, calls);
+	try {
+		const self = Object.create(view);
+		self.initState({ board: {}, canWrite: false, canRdns: false, mdns: null });
+		self.ingest(await self.fetch());
+		t += 5000; step = 1;
+		self.ingest(await self.fetch());
+		assert.deepEqual(self.st.ssidRates['phy1-ap0'], { rx: 1600, tx: 0 }, 'network rates keep interface counters');
+		assert.deepEqual(self.st.ssidRates['phy1-ap1'], { rx: 20000, tx: 4000 }, 'network rates keep interface counters');
+		assert.deepEqual(self.st.radioRates.radio1, { rx: 44000, tx: 136000 }, 'radio sums per-interface max of netdev and local stations per direction');
+	} finally {
+		global.L = saved.L; global.window = saved.window; Date.now = saved.now;
+		for (const k of Object.keys(calls)) delete REPLIES[k];
+	}
+});
+
 /* Qualcomm's qcawificfg80211 (QSDK firmware such as QWRT): its driver answers no station dump, so iwinfo's
    assoclist has 0 bytes for every station; the plugin asks it for each station (luci.vantage stations) */
 test('a qcawificfg80211 radio from the config: its stations\' traffic from luci.vantage stations; a counter going back starts the rate over', async () => {

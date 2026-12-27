@@ -1816,21 +1816,32 @@ return view.extend(Object.assign({
 		/* A radio's and a network's traffic: their interfaces' counters,
 		   and for the stations on the interface of a VLAN (#164) each
 		   station's own: netifd lists such an interface, and so its
-		   counters, only where netifd made it */
-		var viaVlan = Object.create(null);
+		   counters, only where netifd made it. When hardware offload
+		   (e.g. mt76 WED) bypasses netdev stats, radio rates take each
+		   interface's larger value per direction from local stations;
+		   network rates stay on interface counters. */
+		var viaVlan = Object.create(null), viaIf = Object.create(null);
 		local.forEach(function(c) {
-			var r = c.vlanIf ? st.staRates[c.mac] : null, v = r ? viaVlan[c.ssidId] || (viaVlan[c.ssidId] = { rx: 0, tx: 0 }) : null;
-			if (v) { v.rx += r.rx; v.tx += r.tx; }
+			var r = st.staRates[c.mac];
+			if (!r) return;
+			var dst = c.vlanIf ? viaVlan : viaIf, key = c.vlanIf ? c.ssidId : c.ifname;
+			if (!key) return;
+			var v = dst[key] || (dst[key] = { rx: 0, tx: 0 });
+			v.rx += r.rx; v.tx += r.tx;
 		});
-		function sum(list, ssids) {
+		function ifRate(n, useSta) {
+			var d = st.devRates[n], s = useSta ? viaIf[n] : null;
+			return d && s ? { rx: Math.max(d.rx, s.rx), tx: Math.max(d.tx, s.tx) } : d || s || null;
+		}
+		function sum(list, ssids, useSta) {
 			var rx = 0, tx = 0, ok = false;
-			list.map(function(n) { return st.devRates[n]; }).concat(ssids.map(function(id) { return viaVlan[id]; })).forEach(function(r) {
+			list.map(function(n) { return ifRate(n, useSta); }).concat(ssids.map(function(id) { return viaVlan[id]; })).forEach(function(r) {
 				if (r) { rx += r.rx; tx += r.tx; ok = true; }
 			});
 			return ok ? { rx: rx, tx: tx } : null;
 		}
 		st.radioRates = Object.create(null);
-		m.radios.forEach(function(r) { var v = sum(r.ifnames, r.ssids); if (v) st.radioRates[r.id] = v; });
+		m.radios.forEach(function(r) { var v = sum(r.ifnames, r.ssids, true); if (v) st.radioRates[r.id] = v; });
 		st.ssidRates = Object.create(null);
 		m.ssids.forEach(function(s) { var v = s.ifname ? sum([ s.ifname ], [ s.id ]) : null; if (v) st.ssidRates[s.id] = v; });
 		/* the uplink: the fast lane's own while it samples this uplink's
