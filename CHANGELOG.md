@@ -9,6 +9,11 @@ packages are listed at
 
 ## Unreleased
 
+- **Offloaded Wi-Fi traffic** (#374). On routers where hardware wireless
+  offload (such as MediaTek `mt76` WED) bypasses AP netdev byte
+  counters, radio and wireless network rates now fall back per interface
+  and direction to the local station rate sum so charts and network
+  rates stay live. Thanks to Payti.
 - **Collapsed sidebar hover option** (#345). Appearance → Display now
   includes a per-browser **Hover to open sidebar** toggle (off by
   default). When enabled on desktop, hovering a category icon in the

@@ -2177,7 +2177,7 @@ test('a network\'s VLAN interfaces: their station lists every poll and nothing e
 });
 
 /* hardware offload (e.g. mt76 WED) can bypass netdev counters while station counters still advance */
-test('an AP interface whose netdev rate trails its stations: radio rates take the larger per direction while network rates keep interface counters', async () => {
+test('an AP interface whose netdev rate trails its stations: radio and network rates take the larger per direction', async () => {
 	const ifc = ifname => ({ ifname, section: ifname, config: { mode: 'ap', ssid: 'S-' + ifname } });
 	const saved = { L: global.L, window: global.window, now: Date.now };
 	let t = 1.8e12, step = 0;
@@ -2207,8 +2207,8 @@ test('an AP interface whose netdev rate trails its stations: radio rates take th
 		self.ingest(await self.fetch());
 		t += 5000; step = 1;
 		self.ingest(await self.fetch());
-		assert.deepEqual(self.st.ssidRates['phy1-ap0'], { rx: 1600, tx: 0 }, 'network rates keep interface counters');
-		assert.deepEqual(self.st.ssidRates['phy1-ap1'], { rx: 20000, tx: 4000 }, 'network rates keep interface counters');
+		assert.deepEqual(self.st.ssidRates['phy1-ap0'], { rx: 24000, tx: 128000 }, 'offloaded network falls back to local station sum');
+		assert.deepEqual(self.st.ssidRates['phy1-ap1'], { rx: 20000, tx: 8000 }, 'asymmetric network takes max per direction');
 		assert.deepEqual(self.st.radioRates.radio1, { rx: 44000, tx: 136000 }, 'radio sums per-interface max of netdev and local stations per direction');
 	} finally {
 		global.L = saved.L; global.window = saved.window; Date.now = saved.now;
